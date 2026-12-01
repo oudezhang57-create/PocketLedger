@@ -1,0 +1,25 @@
+node_modules/
+dist/
+.vite/
+*.local
+*.log
+
+# Local configuration and credentials
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.mobileprovision
+secrets/
+private/
+
+# Personal ledger exports and local data
+backups/
+exports/
+personal-data/
+/data/
+*.db
+*.sqlite
+*备份*.json
