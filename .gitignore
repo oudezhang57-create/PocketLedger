@@ -12,6 +12,12 @@ dist/
 *.p12
 *.pfx
 *.mobileprovision
+*.keystore
+*.jks
+id_rsa
+id_ed25519
+.ssh/
+.aws/
 secrets/
 private/
 
@@ -22,4 +28,7 @@ personal-data/
 /data/
 *.db
 *.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
 *备份*.json

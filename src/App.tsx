@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import AchievementsPage from './AchievementsPage'
+import BackupPage, { RESTORE_NOTICE_KEY } from './BackupPage'
 import { archiveCategory, deleteTransaction, loadLedger, saveBudget, saveCategory, saveTransaction, type LedgerData } from './data/db'
 import type { Category, Transaction, TransactionType } from './data/model'
 import { isCalendarDate, parsePositiveCnyCents, todayLocalDate } from './data/rules'
 
 type Page = 'home' | 'bills' | 'add' | 'stats' | 'me'
-type Screen = Page | 'detail' | 'edit' | 'budget' | 'categories'
+type Screen = Page | 'detail' | 'edit' | 'budget' | 'categories' | 'backup' | 'achievements'
 
 const pages: ReadonlyArray<{ id: Page; label: string; glyph: string }> = [
   { id: 'home', label: '首页', glyph: '⌂' },
@@ -57,8 +59,42 @@ function Bills({ data, openAdd, openDetail }: { data: LedgerData; openAdd: () =>
 function Stats({ data }: { data: LedgerData }) {
   const monthBills = data.transactions.filter((item) => item.date.startsWith(currentMonthKey()))
   const income = monthBills.filter((item) => item.type === 'income').reduce((total, item) => total + item.amountCents, 0)
-  const expense = monthBills.filter((item) => item.type === 'expense').reduce((total, item) => total + item.amountCents, 0)
-  return <><PageHeader eyebrow={currentMonthLabel()} title="统计" subtitle="本月收支概览" /><section className="stats-summary"><div className="card mini-stat"><span>本月收入</span><strong className="income-text">{money(income)}</strong></div><div className="card mini-stat"><span>本月支出</span><strong className="expense-text">{money(expense)}</strong></div></section><section className="card mini-stat"><span>本月结余</span><strong>{money(income - expense)}</strong></section><section className="card"><div className="section-heading"><h2>分类占比与趋势</h2></div><p className="muted stage-note">图表和月份切换将在阶段 3 开放。</p></section></>
+  const expenses = monthBills.filter((item) => item.type === 'expense')
+  const expense = expenses.reduce((total, item) => total + item.amountCents, 0)
+  const categories = new Map<string, number>()
+  for (const item of expenses) categories.set(item.categoryId, (categories.get(item.categoryId) ?? 0) + item.amountCents)
+  const slices = [...categories].sort((a, b) => b[1] - a[1]).map(([id, amount], index) => ({
+    id, amount, name: categoryName(data.categories, id), color: ['#f07848', '#7655e8', '#4e9de5', '#38aa86', '#efb64e', '#e16d91', '#8a9bb5'][index % 7],
+  }))
+  let angle = 0
+  const gradient = slices.map((item) => {
+    const start = angle
+    angle += expense ? item.amount / expense * 360 : 0
+    return `${item.color} ${start}deg ${angle}deg`
+  }).join(', ')
+  return <>
+    <PageHeader eyebrow={currentMonthLabel()} title="统计" subtitle="本月收支，一目了然。" />
+    <section className="stats-summary stats-summary--polished">
+      <div className="card mini-stat"><span><i className="stat-dot stat-dot--income" />本月收入</span><strong className="income-text">{money(income)}</strong></div>
+      <div className="card mini-stat"><span><i className="stat-dot stat-dot--expense" />本月支出</span><strong className="expense-text">{money(expense)}</strong></div>
+    </section>
+    <section className="card mini-stat balance-stat"><span>本月结余</span><strong>{money(income - expense)}</strong></section>
+    <section className="card category-chart-card">
+      <div className="section-heading"><div><h2>支出分类</h2><p>按本月支出金额占比</p></div><span className="chart-period">本月</span></div>
+      {expense > 0 ? <>
+        <div className="donut-wrap"><div className="donut-chart" role="img" aria-label={`本月支出分类占比，总支出 ${money(expense)}`} style={{ background: `conic-gradient(${gradient})` }}><div className="donut-center"><small>本月支出</small><strong>{money(expense)}</strong></div></div></div>
+        <div className="category-legend">{slices.map((item) => <div className="legend-row" key={item.id}>
+          <span className="legend-mark" style={{ background: item.color }} aria-hidden="true" />
+          <span className="legend-copy"><strong>{item.name}</strong><small>{((item.amount / expense) * 100).toFixed(1)}% · {money(item.amount)}</small></span>
+          <span className="legend-amount">{((item.amount / expense) * 100).toFixed(0)}%</span>
+        </div>)}</div>
+      </> : <div className="chart-empty"><span aria-hidden="true">◌</span><strong>本月还没有支出</strong><p>记录支出后，这里会展示分类占比。</p></div>}
+    </section>
+    <section className="card cashflow-card"><div className="section-heading"><div><h2>收支对比</h2><p>本月收入与支出</p></div></div>
+      <div className="cashflow-row"><span>收入</span><div className="cashflow-track"><i className="cashflow-income" style={{ width: `${income + expense ? income / (income + expense) * 100 : 0}%` }} /></div><strong className="income-text">{money(income)}</strong></div>
+      <div className="cashflow-row"><span>支出</span><div className="cashflow-track"><i className="cashflow-expense" style={{ width: `${income + expense ? expense / (income + expense) * 100 : 0}%` }} /></div><strong className="expense-text">{money(expense)}</strong></div>
+    </section>
+  </>
 }
 
 type EntryProps = { data: LedgerData; existing?: Transaction; onCancel: () => void; onSaved: (id: string) => Promise<void> }
@@ -161,12 +197,19 @@ function CategoryManager({ data, back, changed }: { data: LedgerData; back: () =
   return <><PageHeader eyebrow="收支分类" title="分类管理" subtitle="归档分类后，历史账单仍会保留。" back={back} /><div className="type-switch type-switch--outside"><button type="button" className={type === 'expense' ? 'selected expense' : ''} onClick={() => { setType('expense'); setName(''); setEditing(null); setMessage('') }}>支出</button><button type="button" className={type === 'income' ? 'selected income' : ''} onClick={() => { setType('income'); setName(''); setEditing(null); setMessage('') }}>收入</button></div><section className="card setting-card"><h2>{type === 'expense' ? '支出分类' : '收入分类'}</h2>{active.map((item) => <div className="category-row" key={item.id}><strong>{item.name}</strong><span><button className="inline-action" type="button" onClick={() => { setEditing(item); setName(item.name); setMessage('') }}>改名</button><button className="inline-action danger-text" type="button" onClick={() => setArchiveTarget(item)}>删除</button></span></div>)}</section><form className="card" onSubmit={submit}><label className="field"><span>{editing ? '修改分类名称' : '新增分类'}</span><input aria-label="分类名称" type="text" maxLength={20} placeholder="输入分类名称" value={name} onChange={(event) => setName(event.target.value)} /></label>{message && <p className="form-error" role="alert">{message}</p>}<button className="primary-button" type="submit" disabled={busy}>{busy ? '保存中…' : editing ? '保存名称' : '新增分类'}</button>{editing && <button className="secondary-button" type="button" onClick={() => { setEditing(null); setName('') }}>取消修改</button>}</form>{archived.length > 0 && <section className="card setting-card"><h2>已删除分类</h2>{archived.map((item) => <div className="setting-row muted" key={item.id}>{item.name}</div>)}</section>}{archiveTarget && <div className="dialog-backdrop" role="presentation"><div className="dialog" role="dialog" aria-modal="true" aria-label="确认删除分类"><h2>删除分类“{archiveTarget.name}”？</h2><p>该分类将不再用于新账单；历史账单和统计保留。</p><div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => setArchiveTarget(null)}>取消</button><button type="button" className="danger-confirm" onClick={archive} disabled={busy}>删除分类</button></div></div></div>}</>
 }
 
-function Me({ data, openBudget, openCategories }: { data: LedgerData; openBudget: () => void; openCategories: () => void }) {
-  return <><PageHeader eyebrow="个人空间" title="我的" subtitle="设置与数据，都由自己掌握。" /><section className="card setting-card"><h2>预算与分类</h2><button className="setting-link" type="button" onClick={openBudget}><span>月度预算</span><span>{data.settings.monthlyBudgetCents === null ? '尚未设置' : money(data.settings.monthlyBudgetCents)} ›</span></button><button className="setting-link" type="button" onClick={openCategories}><span>分类管理</span><span>{data.categories.filter((item) => !item.archived).length} 个可用 ›</span></button></section><section className="card setting-card"><h2>数据</h2><div className="setting-row"><span>本地账本</span><span className="ready-label">已就绪</span></div><div className="setting-row"><span>备份与恢复</span><span className="muted">阶段 2 开放</span></div></section><section className="card setting-card"><h2>偏好</h2><div className="setting-row"><span>货币</span><span className="muted">人民币 CNY</span></div></section><div className="local-note"><strong>正式使用前</strong><p>请先在 iPhone Safari 中将应用添加到主屏幕，再从桌面图标打开并开始记账。账本保存在当前设备；备份功能将在阶段 2 开放。</p></div></>
+function Me({ data, openBudget, openCategories, openBackup, openAchievements }: { data: LedgerData; openBudget: () => void; openCategories: () => void; openBackup: () => void; openAchievements: () => void }) {
+  return <><PageHeader eyebrow="个人空间" title="我的" subtitle="设置与数据，都由自己掌握。" /><section className="card setting-card"><h2>预算与分类</h2><button className="setting-link" type="button" onClick={openBudget}><span>月度预算</span><span>{data.settings.monthlyBudgetCents === null ? '尚未设置' : money(data.settings.monthlyBudgetCents)} ›</span></button><button className="setting-link" type="button" onClick={openCategories}><span>分类管理</span><span>{data.categories.filter((item) => !item.archived).length} 个可用 ›</span></button></section><section className="card setting-card"><h2>个人成长</h2><button className="setting-link" type="button" onClick={openAchievements}><span>记账成就</span><span>查看记录进度 ›</span></button></section><section className="card setting-card"><h2>数据</h2><div className="setting-row"><span>本地账本</span><span className="ready-label">已就绪</span></div><button className="setting-link" type="button" onClick={openBackup}><span>备份与恢复</span><span>导出 / 从文件恢复 ›</span></button></section><section className="card setting-card"><h2>偏好</h2><div className="setting-row"><span>货币</span><span className="muted">人民币 CNY</span></div></section><div className="local-note"><strong>正式使用前</strong><p>请先在 iPhone Safari 中将应用添加到主屏幕，再从桌面图标打开并开始记账。账本保存在当前设备，请定期导出备份。</p></div></>
 }
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('home')
+  const [restoreNotice, setRestoreNotice] = useState(() => {
+    try {
+      const notice = sessionStorage.getItem(RESTORE_NOTICE_KEY) ?? ''
+      sessionStorage.removeItem(RESTORE_NOTICE_KEY)
+      return notice
+    } catch { return '' }
+  })
   const [data, setData] = useState<LedgerData | null>(null)
   const [startupError, setStartupError] = useState('')
   const [operationError, setOperationError] = useState('')
@@ -197,6 +240,32 @@ export default function App() {
   if (startupError) return <main className="startup-screen"><div className="card"><h1>暂时无法读取账本</h1><p>{startupError}</p><p>请勿清除网站数据。关闭其他已打开的页面后，可以重试。</p><button className="primary-button" type="button" onClick={() => { setStartupError(''); setAttempt((value) => value + 1) }}>重试</button></div></main>
   if (!data) return <main className="startup-screen"><div className="loading-mark" aria-hidden="true">¥</div><p>正在读取本地账本…</p></main>
 
-  const activeNav: Page = screen === 'detail' || screen === 'edit' ? 'bills' : screen === 'budget' || screen === 'categories' ? 'me' : screen
-  return <div className="app-shell"><main className="content">{screen === 'home' && <Home data={data} openBills={() => navigate('bills')} openAdd={() => navigate('add')} openBudget={() => setScreen('budget')} openDetail={openDetail} />}{screen === 'bills' && <Bills data={data} openAdd={() => navigate('add')} openDetail={openDetail} />}{screen === 'add' && <Entry key="new" data={data} onCancel={() => navigate('home')} onSaved={saved} />}{screen === 'edit' && selected && <Entry key={selected.id} data={data} existing={selected} onCancel={() => setScreen('detail')} onSaved={saved} />}{screen === 'detail' && selected && <Detail bill={selected} categories={data.categories} back={() => navigate(returnPage)} edit={() => setScreen('edit')} remove={() => setDeleteTarget(selected)} busy={busy} error={operationError} />}{screen === 'stats' && <Stats data={data} />}{screen === 'me' && <Me data={data} openBudget={() => setScreen('budget')} openCategories={() => setScreen('categories')} />}{screen === 'budget' && <BudgetEditor data={data} back={() => setScreen('me')} onSaved={reloadData} />}{screen === 'categories' && <CategoryManager data={data} back={() => setScreen('me')} changed={reloadData} />}</main><nav className="bottom-nav" aria-label="主导航">{pages.map((item) => <button key={item.id} className={`nav-item ${activeNav === item.id ? 'nav-item--active' : ''} ${item.id === 'add' ? 'nav-item--add' : ''}`} type="button" onClick={() => navigate(item.id)} aria-current={activeNav === item.id ? 'page' : undefined}><span className="nav-glyph" aria-hidden="true">{item.glyph}</span><span>{item.label}</span></button>)}</nav>{deleteTarget && <div className="dialog-backdrop" role="presentation"><div className="dialog" role="dialog" aria-modal="true" aria-label="确认删除账单"><h2>删除这笔账单？</h2><p>{deleteTarget.date} · {categoryName(data.categories, deleteTarget.categoryId)} · {signedMoney(deleteTarget)}</p><p>删除后无法撤销。</p><div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setDeleteTarget(null)}>取消</button><button className="danger-confirm" type="button" onClick={removeBill} disabled={busy}>删除账单</button></div></div></div>}</div>
+  const activeNav: Page = screen === 'detail' || screen === 'edit' ? 'bills' : screen === 'budget' || screen === 'categories' || screen === 'backup' || screen === 'achievements' ? 'me' : screen
+  return <div className="app-shell">
+    <main className="content">
+      {restoreNotice && <div className="backup-status restore-notice" role="status"><span>{restoreNotice}</span><button className="inline-action" type="button" onClick={() => setRestoreNotice('')}>关闭</button></div>}
+      {screen === 'home' && <Home data={data} openBills={() => navigate('bills')} openAdd={() => navigate('add')} openBudget={() => setScreen('budget')} openDetail={openDetail} />}
+      {screen === 'bills' && <Bills data={data} openAdd={() => navigate('add')} openDetail={openDetail} />}
+      {screen === 'add' && <Entry key="new" data={data} onCancel={() => navigate('home')} onSaved={saved} />}
+      {screen === 'edit' && selected && <Entry key={selected.id} data={data} existing={selected} onCancel={() => setScreen('detail')} onSaved={saved} />}
+      {screen === 'detail' && selected && <Detail bill={selected} categories={data.categories} back={() => navigate(returnPage)} edit={() => setScreen('edit')} remove={() => setDeleteTarget(selected)} busy={busy} error={operationError} />}
+      {screen === 'stats' && <Stats data={data} />}
+      {screen === 'me' && <Me data={data} openBudget={() => setScreen('budget')} openCategories={() => setScreen('categories')} openBackup={() => setScreen('backup')} openAchievements={() => setScreen('achievements')} />}
+      {screen === 'budget' && <BudgetEditor data={data} back={() => setScreen('me')} onSaved={reloadData} />}
+      {screen === 'categories' && <CategoryManager data={data} back={() => setScreen('me')} changed={reloadData} />}
+      {screen === 'backup' && <BackupPage back={() => setScreen('me')} />}
+      {screen === 'achievements' && <AchievementsPage data={data} back={() => setScreen('me')} />}
+    </main>
+    <nav className="bottom-nav" aria-label="主导航">{pages.map((item) => <button key={item.id} className={`nav-item ${activeNav === item.id ? 'nav-item--active' : ''} ${item.id === 'add' ? 'nav-item--add' : ''}`} type="button" onClick={() => navigate(item.id)} aria-current={activeNav === item.id ? 'page' : undefined}><span className="nav-glyph" aria-hidden="true"><NavIcon id={item.id} /></span><span>{item.label}</span></button>)}</nav>
+    {deleteTarget && <div className="dialog-backdrop" role="presentation"><div className="dialog" role="dialog" aria-modal="true" aria-label="确认删除账单"><h2>删除这笔账单？</h2><p>{deleteTarget.date} · {categoryName(data.categories, deleteTarget.categoryId)} · {signedMoney(deleteTarget)}</p><p>删除后无法撤销。</p><div className="dialog-actions"><button className="secondary-button" type="button" onClick={() => setDeleteTarget(null)}>取消</button><button className="danger-confirm" type="button" onClick={removeBill} disabled={busy}>删除账单</button></div></div></div>}
+  </div>
+}
+
+function NavIcon({ id }: { id: Page }) {
+  const common = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const }
+  if (id === 'home') return <svg viewBox="0 0 24 24" {...common}><path d="m3.5 10 8.5-7 8.5 7v10a1 1 0 0 1-1 1h-5.2v-6.2H9.7V21H4.5a1 1 0 0 1-1-1z" /></svg>
+  if (id === 'bills') return <svg viewBox="0 0 24 24" {...common}><rect x="5" y="3.5" width="14" height="17" rx="2.5" /><path d="M8.5 8h7M8.5 12h7M8.5 16h4" /></svg>
+  if (id === 'add') return <svg viewBox="0 0 24 24" {...common}><path d="M12 5v14M5 12h14" /></svg>
+  if (id === 'stats') return <svg viewBox="0 0 24 24" {...common}><path d="M4 20V11h4v9M10 20V5h4v15M16 20V8h4v12M3 20.5h18" /></svg>
+  return <svg viewBox="0 0 24 24" {...common}><circle cx="12" cy="8" r="3.5" /><path d="M4.5 20c.6-3.4 3.4-5.3 7.5-5.3s6.9 1.9 7.5 5.3" /></svg>
 }

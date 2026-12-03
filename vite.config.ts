@@ -9,6 +9,7 @@ export default defineConfig({
       registerType: 'prompt',
       injectRegister: 'auto',
       manifest: {
+        id: '/',
         name: '随手记账',
         short_name: '随手记账',
         description: '个人本地记账应用',
@@ -16,8 +17,8 @@ export default defineConfig({
         display: 'standalone',
         start_url: '/',
         scope: '/',
-        background_color: '#f5f7fb',
-        theme_color: '#f5f7fb',
+        background_color: '#f5f6fb',
+        theme_color: '#f5f6fb',
         icons: [
           { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
           { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },

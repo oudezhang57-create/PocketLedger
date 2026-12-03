@@ -1,5 +1,6 @@
 import type { Category, Settings, Transaction, TransactionType } from './model'
-import { isCalendarDate } from './rules'
+import { planRestore, validateBackup, type BackupFile, type RestoreMode, type RestorePlan } from './backup.ts'
+import { isCalendarDate } from './rules.ts'
 
 const DATABASE_NAME = 'pocket-ledger'
 const DATABASE_VERSION = 1
@@ -183,5 +184,54 @@ export function saveBudget(amountCents: number): Promise<void> {
       if (!request.result) return fail('本地设置缺失，请勿清除数据')
       store.put({ id: 'main', currency: 'CNY', monthlyBudgetCents: amountCents })
     }
+  })
+}
+
+export function restoreLedger(backup: BackupFile, mode: RestoreMode, expectedCurrent: LedgerData): Promise<RestorePlan> {
+  const validated = validateBackup(backup)
+  return useTransaction<RestorePlan>(['transactions', 'categories', 'settings'], 'readwrite', (tx, fail, setResult) => {
+    const transactionStore = tx.objectStore('transactions')
+    const categoryStore = tx.objectStore('categories')
+    const settingsStore = tx.objectStore('settings')
+    const transactions = transactionStore.getAll()
+    const categories = categoryStore.getAll()
+    const settings = settingsStore.get('main')
+    let received = 0
+
+    const apply = () => {
+      received += 1
+      if (received !== 3) return
+      try {
+        const saved = settings.result as (Settings & { id: string }) | undefined
+        if (!saved) return fail('本地设置缺失，请勿清除数据')
+        const current: LedgerData = {
+          transactions: transactions.result as Transaction[],
+          categories: categories.result as Category[],
+          settings: { currency: saved.currency, monthlyBudgetCents: saved.monthlyBudgetCents },
+        }
+        if (JSON.stringify(current) !== JSON.stringify(expectedCurrent)) {
+          return fail('本地账本已变化，请重新选择文件预览后再恢复')
+        }
+        const plan = planRestore(current, validated, mode)
+        if (mode === 'overwrite') {
+          transactionStore.clear()
+          categoryStore.clear()
+          settingsStore.clear()
+          for (const category of plan.addCategories) categoryStore.add(category)
+          for (const transaction of plan.addTransactions) transactionStore.add(transaction)
+          settingsStore.add({ id: 'main', ...validated.settings })
+        } else {
+          for (const category of plan.addCategories) categoryStore.add(category)
+          for (const transaction of plan.addTransactions) transactionStore.add(transaction)
+        }
+        setResult(plan)
+      } catch (error) {
+        fail(error instanceof Error ? error.message : '恢复失败，原账本未改变')
+      }
+    }
+
+    transactions.onsuccess = apply
+    categories.onsuccess = apply
+    settings.onsuccess = apply
   })
 }

@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --host 0.0.0.0"
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "node --experimental-strip-types --test tests/backup.test.mjs tests/achievements.test.mjs"
   },
   "dependencies": {
     "react": "19.3.1",
@@ -16,6 +17,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "fake-indexeddb": "6.2.8",
     "typescript": "7.0.2",
     "vite": "8.4.0",
     "vite-plugin-pwa": "2.0.0"
